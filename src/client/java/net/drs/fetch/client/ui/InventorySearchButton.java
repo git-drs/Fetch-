@@ -1,7 +1,10 @@
 package net.drs.fetch.client.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import net.drs.fetch.client.FetchClient;
 import net.drs.fetch.client.FetchClientConfig;
+import net.drs.fetch.client.recipe.ClientRecipeStore;
+import net.drs.fetch.client.recipe.RecipePlanState;
 import net.drs.fetch.client.mixin.AbstractContainerScreenAccessor;
 import net.drs.fetch.client.mixin.AbstractRecipeBookScreenAccessor;
 import net.drs.fetch.client.ui.FetchInventoryWidgets.Catalog;
@@ -37,6 +40,7 @@ import net.minecraft.world.item.Items;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
@@ -85,6 +89,8 @@ public final class InventorySearchButton {
 	}
 
 	private static boolean panelOpen = false;
+	/** true while the inline panel shows recipes (what an item needs) instead of plain item search. */
+	private static boolean recipeMode = false;
 	private static PanelTab activeTab = PanelTab.SEARCH;
 
 	private final ContainerIndex index;
@@ -110,6 +116,13 @@ public final class InventorySearchButton {
 		Font font = Screens.getFont(screen);
 		Catalog catalog = FetchInventoryWidgets.buildCatalog(client);
 		PanelState state = new PanelState(catalog, searchState.lastQuery());
+		RecipeSelectedPanel planPanel = new RecipeSelectedPanel(font, index, searchState, config, FetchClient.RECIPE_PLAN, PANEL_W);
+		if (recipeMode) {
+			RecipeCatalog rc = buildRecipeCatalog(state.catalog.items());
+			state.otherCatalog = rc.catalog();
+			state.otherTabKeys = rc.tabKeys();
+			state.swapMode(searchState.lastQuery());
+		}
 
 		int initialPx = computePanelX(screen, accessor);
 		int initialPy = computePanelY(screen, accessor);
@@ -133,7 +146,7 @@ public final class InventorySearchButton {
 
 		FetchPanelWidget panelWidget = new FetchPanelWidget(
 				initialPx, initialPy, PANEL_W, panelH, panelRows, gridTopOffset,
-				font, state, searchState, searchBox
+				font, state, searchState, searchBox, index, planPanel
 		);
 		panelWidget.setPanelVisible(panelOpen);
 		Screens.getWidgets(screen).add(panelWidget);
@@ -171,7 +184,8 @@ public final class InventorySearchButton {
 					}
 					state.draggingScrollbar = false;
 				},
-				() -> activeTab == PanelTab.SELECTED
+				() -> activeTab == PanelTab.SELECTED,
+				() -> recipeMode
 		);
 		selectedTabBtn.setTabVisible(panelOpen);
 		Screens.getWidgets(screen).add(selectedTabBtn);
@@ -181,7 +195,20 @@ public final class InventorySearchButton {
 				initialPy - TOP_TAB_H + 2,
 				TOP_TAB_W,
 				TOP_TAB_H,
-				b -> Minecraft.getInstance().setScreenAndShow(new FetchSearchScreen(index, searchState, config, true))
+				b -> {
+					if (!recipeMode) {
+						RecipeCatalog rc = buildRecipeCatalog(state.catalog.items());
+						state.otherCatalog = rc.catalog();
+						state.otherTabKeys = rc.tabKeys();
+					}
+					recipeMode = !recipeMode;
+					state.swapMode(searchBox.getValue());
+					activeTab = PanelTab.SEARCH;
+					searchBox.setVisible(true);
+					searchBox.setFocused(false);
+					state.draggingScrollbar = false;
+				},
+				() -> recipeMode
 		);
 		recipesTabBtn.setTabVisible(panelOpen);
 		Screens.getWidgets(screen).add(recipesTabBtn);
@@ -322,6 +349,7 @@ public final class InventorySearchButton {
 			if (activeTab == PanelTab.SEARCH) {
 				searchBox.extractRenderState(graphics);
 
+				Map<Identifier, Integer> recipeInventory = recipeMode ? RecipePlanState.inventoryCounts() : Map.of();
 				int startIdx = state.searchScrollRow * COLS;
 				for (int i = 0; i < panelRows * COLS; i++) {
 					int idx = startIdx + i;
@@ -335,19 +363,30 @@ public final class InventorySearchButton {
 						continue;
 					}
 					ItemEntry entry = state.filtered.get(idx);
-					boolean selected = searchState.isDirectSelected(entry.id());
+					boolean selected = recipeMode ? FetchClient.RECIPE_PLAN.isGoal(entry.id()) : searchState.isDirectSelected(entry.id());
 					boolean hovered = FetchInventoryWidgets.isInside(mouseX, mouseY, sx, sy, SLOT_SIZE, SLOT_SIZE);
 					FetchInventoryWidgets.drawVanillaSlot(graphics, sx, sy, SLOT_SIZE, selected, hovered);
 					graphics.item(entry.stack(), sx + 1, sy + 1);
+					if (recipeMode && ClientRecipeStore.canCraftNow(entry.id(), item -> RecipePlanState.stock(index, recipeInventory, item))) {
+						graphics.fill(sx + 1, sy + 1, sx + 4, sy + 4, 0xFF55FF55);
+					}
 					if (hovered) {
 						var nearby = FetchInventoryWidgets.queryNearbyAvailability(index, config, entry.id());
 						tooltip = FetchInventoryWidgets.buildItemTooltip(entry.stack(), nearby, null, false);
+						if (recipeMode) {
+							tooltip = new ArrayList<>(tooltip);
+							int n = ClientRecipeStore.recipesFor(entry.id()).size();
+							tooltip.add(Component.literal(n + (n == 1 ? " recipe" : " recipes")).withStyle(st -> st.withColor(0x55FFFF)));
+							tooltip.add(Component.literal("Click: select it and everything needed to craft it").withStyle(st -> st.withColor(0xAAAAAA)));
+						}
 					}
 				}
 
 				int totalRows = (state.filtered.size() + COLS - 1) / COLS;
 				int maxScroll = Math.max(0, totalRows - panelRows);
 				FetchInventoryWidgets.drawScrollbar(graphics, scrollX, gridY, SCROLLBAR_W, gridH, state.searchScrollRow, maxScroll);
+			} else if (recipeMode) {
+				tooltip = planPanel.render(graphics, px, py, panelH, mouseX, mouseY, false);
 			} else {
 				List<Map.Entry<Identifier, Integer>> selectedList = new ArrayList<>(searchState.directSelectedItems().entrySet());
 				graphics.text(font, "Selected (" + selectedList.size() + ")", px + PAD, py + 7, FetchInventoryWidgets.TEXT_DARK, false);
@@ -400,9 +439,13 @@ public final class InventorySearchButton {
 			if (tooltip != null) {
 				nextTooltip = tooltip;
 			} else if (FetchInventoryWidgets.isInside(mouseX, mouseY, selectedTabBtn.getX(), selectedTabBtn.getY(), selectedTabBtn.getWidth(), selectedTabBtn.getHeight())) {
-				nextTooltip = List.of(Component.literal("Selected Items (" + searchState.directSelectedItems().size() + ")"));
+				nextTooltip = recipeMode
+						? List.of(Component.literal("Selected Items"), Component.literal("Click an item to open JEI").withStyle(st -> st.withColor(0xAAAAAA)))
+						: List.of(Component.literal("Selected Items (" + searchState.directSelectedItems().size() + ")"));
 			} else if (FetchInventoryWidgets.isInside(mouseX, mouseY, recipesTabBtn.getX(), recipesTabBtn.getY(), recipesTabBtn.getWidth(), recipesTabBtn.getHeight())) {
-				nextTooltip = List.of(Component.literal("Recipes"), Component.literal("Crafting table, furnace, smoker... plan any craft").withStyle(st -> st.withColor(0xAAAAAA)));
+				nextTooltip = recipeMode
+						? List.of(Component.literal("Fetch"), Component.literal("Back to item search").withStyle(st -> st.withColor(0xAAAAAA)))
+						: List.of(Component.literal("Recipes"), Component.literal("Pick an item to select what it needs").withStyle(st -> st.withColor(0xAAAAAA)));
 			} else if (hoverToggle) {
 				nextTooltip = List.of(Component.literal("Fetch"));
 			} else {
@@ -426,6 +469,30 @@ public final class InventorySearchButton {
 			}
 			return true;
 		});
+	}
+
+	private record RecipeCatalog(Catalog catalog, List<Identifier> tabKeys) {
+	}
+
+	/** Recipe-type tabs (All Recipes + one per crafting station/type) over the same item list. Key 0 is null. */
+	private static RecipeCatalog buildRecipeCatalog(List<ItemEntry> items) {
+		List<CategoryEntry> categories = new ArrayList<>();
+		List<Identifier> keys = new ArrayList<>();
+		categories.add(new CategoryEntry(Component.literal("All Recipes"), new ItemStack(Items.KNOWLEDGE_BOOK),
+				Set.copyOf(ClientRecipeStore.allResultItems())));
+		keys.add(null);
+		for (ClientRecipeStore.RecipeTab tab : ClientRecipeStore.tabs()) {
+			ItemStack icon = new ItemStack(Items.KNOWLEDGE_BOOK);
+			if (tab.isItem()) {
+				Item stationItem = BuiltInRegistries.ITEM.getValue(tab.key());
+				if (stationItem != Items.AIR) {
+					icon = new ItemStack(stationItem);
+				}
+			}
+			categories.add(new CategoryEntry(Component.literal(RecipeSelectedPanel.stationLabel(tab.key())), icon, tab.results()));
+			keys.add(tab.key());
+		}
+		return new RecipeCatalog(new Catalog(items, List.copyOf(categories)), java.util.Collections.unmodifiableList(keys));
 	}
 
 	private static void selectCategory(PanelState state, int categoryIndex, EditBox searchBox) {
@@ -517,10 +584,14 @@ public final class InventorySearchButton {
 
 	private static final class SelectedTabButton extends Button {
 		private final BooleanSupplier activeSupplier;
+		private final BooleanSupplier recipeModeSupplier;
+		private final ItemStack planIcon = new ItemStack(Items.WRITABLE_BOOK);
 
-		SelectedTabButton(int x, int y, int width, int height, OnPress onPress, BooleanSupplier activeSupplier) {
+		SelectedTabButton(int x, int y, int width, int height, OnPress onPress, BooleanSupplier activeSupplier,
+						  BooleanSupplier recipeModeSupplier) {
 			super(x, y, width, height, Component.empty(), onPress, DEFAULT_NARRATION);
 			this.activeSupplier = activeSupplier;
+			this.recipeModeSupplier = recipeModeSupplier;
 		}
 
 		void setTabVisible(boolean v) {
@@ -544,6 +615,10 @@ public final class InventorySearchButton {
 			Identifier sprite = active ? MC_TAB_TOP_SELECTED : MC_TAB_TOP_UNSELECTED;
 			graphics.blitSprite(GuiPipeline.TEXTURED, sprite, x, y, w, h);
 
+			if (recipeModeSupplier.getAsBoolean()) {
+				graphics.item(planIcon, x + (w - 16) / 2, y + (active ? 8 : 10));
+				return;
+			}
 			int ix = x + (w - 10) / 2;
 			int iy = y + (active ? 10 : 12);
 			graphics.blitSprite(GuiPipeline.TEXTURED, MC_EXCLAMATION_ICON, ix, iy, 10, 10);
@@ -551,8 +626,12 @@ public final class InventorySearchButton {
 	}
 
 	private static final class RecipesTabButton extends Button {
-		RecipesTabButton(int x, int y, int width, int height, OnPress onPress) {
+		private final BooleanSupplier recipeModeSupplier;
+		private final ItemStack recipesIcon = new ItemStack(Items.CRAFTING_TABLE);
+
+		RecipesTabButton(int x, int y, int width, int height, OnPress onPress, BooleanSupplier recipeModeSupplier) {
 			super(x, y, width, height, Component.empty(), onPress, DEFAULT_NARRATION);
+			this.recipeModeSupplier = recipeModeSupplier;
 		}
 
 		void setTabVisible(boolean v) {
@@ -564,8 +643,15 @@ public final class InventorySearchButton {
 			if (!this.visible) {
 				return;
 			}
+			// In search mode this tab opens Recipes; in recipe mode it becomes the "Fetch" tab (magnifying glass) that goes back.
+			if (recipeModeSupplier.getAsBoolean()) {
+				graphics.blitSprite(GuiPipeline.TEXTURED, MC_TAB_TOP_UNSELECTED, getX(), getY(), getWidth(), getHeight());
+				graphics.blitSprite(GuiPipeline.TEXTURED, MC_SEARCH_ICON,
+						getX() + (getWidth() - 12) / 2, getY() + 12, 12, 12);
+				return;
+			}
 			FetchInventoryWidgets.drawCreativeTab(graphics, getX(), getY(), getWidth(), getHeight(),
-					new ItemStack(Items.CRAFTING_TABLE), false, this.isHovered());
+					recipesIcon, false, this.isHovered());
 		}
 	}
 
@@ -653,6 +739,8 @@ public final class InventorySearchButton {
 		private final PanelState state;
 		private final SearchState searchState;
 		private final EditBox searchBox;
+		private final ContainerIndex index;
+		private final RecipeSelectedPanel planPanel;
 
 		FetchPanelWidget(
 				int x,
@@ -664,9 +752,13 @@ public final class InventorySearchButton {
 				Font font,
 				PanelState state,
 				SearchState searchState,
-				EditBox searchBox
+				EditBox searchBox,
+				ContainerIndex index,
+				RecipeSelectedPanel planPanel
 		) {
 			super(x, y, width, height, Component.empty());
+			this.index = index;
+			this.planPanel = planPanel;
 			this.panelRows = panelRows;
 			this.gridTopOffset = gridTopOffset;
 			this.font = font;
@@ -698,6 +790,12 @@ public final class InventorySearchButton {
 			int gridH = panelRows * SLOT_SIZE;
 			int scrollX = gridX + GRID_W + 4;
 
+			if (recipeMode && activeTab == PanelTab.SELECTED) {
+				planPanel.mouseClicked(mx, my, Minecraft.getInstance().hasShiftDown());
+				searchBox.setFocused(false);
+				return;
+			}
+
 			if (FetchInventoryWidgets.isInside(mx, my, scrollX, gridY, SCROLLBAR_W, gridH)) {
 				state.draggingScrollbar = true;
 				updateScrollFromMouseY(state, searchState, my, gridY, panelRows);
@@ -725,7 +823,12 @@ public final class InventorySearchButton {
 				if (activeTab == PanelTab.SEARCH) {
 					int idx = (state.searchScrollRow + row) * COLS + col;
 					if (idx >= 0 && idx < state.filtered.size()) {
-						searchState.toggleItem(state.filtered.get(idx).id());
+						Identifier clicked = state.filtered.get(idx).id();
+						if (recipeMode) {
+							FetchClient.RECIPE_PLAN.toggleGoal(clicked, state.currentStation(), index, searchState);
+						} else {
+							searchState.toggleItem(clicked);
+						}
 					}
 				} else {
 					List<Map.Entry<Identifier, Integer>> selectedList = new ArrayList<>(searchState.directSelectedItems().entrySet());
@@ -759,6 +862,9 @@ public final class InventorySearchButton {
 			int delta = scrollY > 0 ? 1 : (scrollY < 0 ? -1 : 0);
 			if (delta == 0) {
 				return false;
+			}
+			if (recipeMode && activeTab == PanelTab.SELECTED) {
+				return planPanel.mouseScrolled(mouseX, mouseY, delta, Minecraft.getInstance().hasShiftDown());
 			}
 			if (activeTab == PanelTab.SEARCH) {
 				int totalRows = (state.filtered.size() + COLS - 1) / COLS;
@@ -820,13 +926,24 @@ public final class InventorySearchButton {
 	}
 
 	private static final class PanelState {
-		final Catalog catalog;
+		Catalog catalog;
 		List<ItemEntry> filtered;
 		int categoryIndex = 0;
 		int searchScrollRow = 0;
 		int selectedScrollRow = 0;
 		int sideCatScroll = 0;
 		boolean draggingScrollbar = false;
+		/** true while this state currently holds the recipe catalog. */
+		boolean recipes = false;
+		/** recipe type (station) of each category tab while in recipe mode; index 0 ("All Recipes") is null. */
+		List<Identifier> tabKeys = List.of();
+
+		// The inactive mode's catalog and view position, swapped in by swapMode().
+		Catalog otherCatalog;
+		List<Identifier> otherTabKeys = List.of();
+		int otherCategoryIndex = 0;
+		int otherSearchScrollRow = 0;
+		int otherSideCatScroll = 0;
 
 		PanelState(Catalog catalog, String initialQuery) {
 			this.catalog = catalog;
@@ -834,8 +951,41 @@ public final class InventorySearchButton {
 		}
 
 		void refilter(String query) {
-			this.filtered = FetchInventoryWidgets.filterItems(catalog, categoryIndex, query);
+			// An empty category set means "no filter", so without synced recipes show nothing in recipe mode.
+			if (recipes && ClientRecipeStore.isEmpty()) {
+				this.filtered = List.of();
+			} else {
+				this.filtered = FetchInventoryWidgets.filterItems(catalog, categoryIndex, query);
+			}
 			this.searchScrollRow = 0;
+		}
+
+		/** Switches between the item catalog and the recipe catalog, remembering each side's selected tab. */
+		void swapMode(String query) {
+			Catalog c = catalog;
+			catalog = otherCatalog;
+			otherCatalog = c;
+			List<Identifier> k = tabKeys;
+			tabKeys = otherTabKeys;
+			otherTabKeys = k;
+			int t = categoryIndex;
+			categoryIndex = otherCategoryIndex;
+			otherCategoryIndex = t;
+			t = searchScrollRow;
+			searchScrollRow = otherSearchScrollRow;
+			otherSearchScrollRow = t;
+			t = sideCatScroll;
+			sideCatScroll = otherSideCatScroll;
+			otherSideCatScroll = t;
+			recipes = !recipes;
+			if (categoryIndex >= catalog.categories().size()) {
+				categoryIndex = 0;
+			}
+			refilter(query);
+		}
+
+		Identifier currentStation() {
+			return recipes && categoryIndex > 0 && categoryIndex < tabKeys.size() ? tabKeys.get(categoryIndex) : null;
 		}
 	}
 }

@@ -26,6 +26,9 @@
 		],
 		"modmenu": [
 			"net.drs.fetch.client.compat.modmenu.FetchModMenuApi"
+		],
+		"jei_mod_plugin": [
+			"net.drs.fetch.client.compat.jei.FetchJeiPlugin"
 		]
 	},
 	"mixins": [
@@ -40,5 +43,8 @@
 		"minecraft": "~26.4",
 		"java": ">=25",
 		"fabric-api": "*"
+	},
+	"suggests": {
+		"jei": "*"
 	}
 }

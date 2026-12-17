@@ -13,6 +13,17 @@ repositories {
 		name = "Terraformers"
 		url = "https://maven.terraformersmc.com/releases/"
 	}
+	exclusiveContent {
+		forRepository {
+			maven {
+				name = "Jared's maven (JEI)"
+				url = "https://maven.blamejared.com/"
+			}
+		}
+		filter {
+			includeGroup "mezz.jei"
+		}
+	}
 }
 
 loom {
@@ -43,6 +54,9 @@ dependencies {
 
 	// Optional Mod Menu integration for the in-game config screen
 	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+
+	// Optional JEI integration: compile against the API only (the Selected tab opens JEI's recipe screen).
+	clientCompileOnly "mezz.jei:jei-${project.jei_mc_version}-fabric-api:${project.jei_version}"
 
 	testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"

@@ -9,7 +9,6 @@ import net.drs.fetch.client.source.ContainerCleanupTracker;
 import net.drs.fetch.client.source.ObservedContainerTracker;
 import net.drs.fetch.client.storage.ProfileStorage;
 import net.drs.fetch.client.ui.FetchConfigScreen;
-import net.drs.fetch.client.ui.FetchSearchScreen;
 import net.drs.fetch.client.ui.InventorySearchButton;
 import net.drs.fetch.data.ContainerIndex;
 import net.drs.fetch.data.ContainerKey;
@@ -123,11 +122,6 @@ public class FetchClient implements ClientModInitializer {
 		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			while (FetchKeyMappings.OPEN_SEARCH.consumeClick()) {
-				if (client.player != null) {
-					client.setScreenAndShow(new FetchSearchScreen(CONTAINER_INDEX, SEARCH_STATE, clientConfig));
-				}
-			}
 			while (FetchKeyMappings.OPEN_CONFIG.consumeClick()) {
 				if (client.player != null) {
 					client.setScreenAndShow(new FetchConfigScreen(clientConfig, SEARCH_STATE));

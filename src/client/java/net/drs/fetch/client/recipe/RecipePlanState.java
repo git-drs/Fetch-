@@ -3,6 +3,7 @@ package net.drs.fetch.client.recipe;
 import net.drs.fetch.data.ContainerIndex;
 import net.drs.fetch.query.SearchState;
 import net.drs.fetch.recipe.plan.CraftPlanner;
+import net.drs.fetch.recipe.plan.CraftTree;
 import net.drs.fetch.recipe.plan.CraftPlanner.Plan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -29,6 +30,7 @@ public final class RecipePlanState {
 	private final Map<Identifier, Integer> priorDirect = new HashMap<>();
 
 	private Plan<Identifier> plan = null;
+	private CraftTree.Result<Identifier> tree = null;
 	private long lastRefresh = 0L;
 	private int planVersion = -1;
 	private Map<Identifier, Integer> lastApplied = Map.of();
@@ -47,6 +49,11 @@ public final class RecipePlanState {
 
 	public synchronized Plan<Identifier> plan() {
 		return plan;
+	}
+
+	/** The plan with every alternative route, as shown in the Selected tab (null when nothing is selected). */
+	public synchronized CraftTree.Result<Identifier> tree() {
+		return tree;
 	}
 
 	/** Click on a result: add it as a goal (using the recipe type of the tab it was clicked in) or remove it. */
@@ -96,6 +103,7 @@ public final class RecipePlanState {
 		planVersion = ClientRecipeStore.version();
 		if (planner == null || goals.isEmpty()) {
 			plan = null;
+			tree = null;
 			applyToSelection(searchState, Map.of(), force);
 			return;
 		}
@@ -105,7 +113,9 @@ public final class RecipePlanState {
 				item -> stock(index, inventory, item),
 				goalStation::get
 		);
-		applyToSelection(searchState, plan.allItemQuantities(), force);
+		// Select the planned route and every alternative way to get the missing items.
+		tree = CraftTree.build(planner, plan, goals, item -> stock(index, inventory, item));
+		applyToSelection(searchState, tree.selection(), force);
 	}
 
 	public static int stock(ContainerIndex index, Map<Identifier, Integer> inventory, Identifier item) {

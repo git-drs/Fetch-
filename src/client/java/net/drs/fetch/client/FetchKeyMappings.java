@@ -11,10 +11,6 @@ import net.minecraft.client.KeyMapping;
 public final class FetchKeyMappings {
 	public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(Fetch.id("fetch"));
 
-	public static final KeyMapping OPEN_SEARCH = KeyMappingHelper.registerKeyMapping(
-			new KeyMapping("key.fetch.open_search", InputConstants.Type.KEYBOARD, InputConstants.KEY_G, CATEGORY)
-	);
-
 	public static final KeyMapping CYCLE_MARKER_MODE = KeyMappingHelper.registerKeyMapping(
 			new KeyMapping("key.fetch.cycle_mode", InputConstants.Type.KEYBOARD, InputConstants.KEY_V, CATEGORY)
 	);
