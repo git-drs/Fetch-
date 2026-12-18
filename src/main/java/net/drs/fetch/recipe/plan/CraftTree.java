@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.ToIntFunction;
 
 /**
@@ -23,18 +24,19 @@ import java.util.function.ToIntFunction;
  * but it hides other ways to get the same item, such as sugar from sugar cane when the plan chose honey bottles.
  * This class keeps the planner's choice as the primary route and adds every other way:</p>
  * <ul>
- *   <li>every other recipe of an item the player is short of is listed as an "or" route, best routes first
+ *   <li>every other recipe of an item the player is short of is selected, best routes first
  *       (routes whose materials the player already owns come before routes that need more crafting),</li>
  *   <li>every item an ingredient slot accepts is selected, owned ones first, and</li>
  *   <li>anything short that can itself be crafted is expanded again, recursively.</li>
  * </ul>
+ * Only the picked item and its direct materials are listed as rows; everything deeper is selected but not listed.
  * Pure Java (no Minecraft types) so it can be unit tested.
  */
 public final class CraftTree<K> {
 	/** How deep materials are expanded into their own materials. */
 	static final int MAX_DEPTH = 8;
-	/** Routes (recipes) listed per item in the tree. More are still selected. */
-	static final int MAX_ROUTES = 4;
+	/** Depth of the rows listed in the tree: the materials of the picked item. Anything deeper is only selected. */
+	static final int LISTED_DEPTH = 1;
 	/** Items accepted by one slot that are selected (best first). */
 	static final int MAX_OPTIONS = 8;
 	/** Hard cap on the number of selected items so tags with many members cannot flood the selection. */
@@ -63,21 +65,32 @@ public final class CraftTree<K> {
 	}
 
 	public static <K> Result<K> build(CraftPlanner<K> planner, Plan<K> plan, Map<K, Integer> goals, ToIntFunction<K> stock) {
-		return new CraftTree<>(planner, plan, stock).run(goals);
+		return build(planner, plan, goals, stock, k -> Set.of());
+	}
+
+	/**
+	 * @param pinnedRecipes recipe ids the player picked per goal; a pinned goal only selects the materials of those
+	 *                      recipes (an empty set means every recipe is considered). Ids that no longer exist are ignored.
+	 */
+	public static <K> Result<K> build(CraftPlanner<K> planner, Plan<K> plan, Map<K, Integer> goals, ToIntFunction<K> stock,
+									  Function<K, Set<String>> pinnedRecipes) {
+		return new CraftTree<>(planner, plan, stock, pinnedRecipes).run(goals);
 	}
 
 	private final CraftPlanner<K> planner;
 	private final Plan<K> plan;
 	private final ToIntFunction<K> stock;
+	private final Function<K, Set<String>> pinnedRecipes;
 	private final Map<K, Step<K>> stepByResult = new HashMap<>();
 	private final Map<K, Integer> selection = new LinkedHashMap<>();
 	private final Set<K> selectExpanded = new HashSet<>();
 	private final List<Node<K>> nodes = new ArrayList<>();
 
-	private CraftTree(CraftPlanner<K> planner, Plan<K> plan, ToIntFunction<K> stock) {
+	private CraftTree(CraftPlanner<K> planner, Plan<K> plan, ToIntFunction<K> stock, Function<K, Set<String>> pinnedRecipes) {
 		this.planner = planner;
 		this.plan = plan;
 		this.stock = stock;
+		this.pinnedRecipes = pinnedRecipes != null ? pinnedRecipes : k -> Set.of();
 		for (Step<K> step : plan.steps()) {
 			stepByResult.putIfAbsent(step.recipe().result(), step);
 		}
@@ -121,12 +134,17 @@ public final class CraftTree<K> {
 
 	// ---------------------------------------------------------------- expansion
 
-	/** Lists the routes for {@code item} when the player is short of it, recursing into short materials. */
+	/** Lists the direct materials of {@code item} when the player is short of it; deeper levels are only selected. */
 	private void expand(K item, int need, int depth, Set<K> path) {
 		if (depth > MAX_DEPTH || !isShort(item, need) || selection.size() >= MAX_SELECTED && !selection.containsKey(item)) {
 			return;
 		}
 		List<PlanRecipe<K>> recipes = planner.recipesFor(item);
+		// Depth 1 is only ever a picked item (goal); deeper levels go through selectExpand.
+		List<PlanRecipe<K>> pinned = depth == 1 ? goalsPinned(item, recipes) : null;
+		if (pinned != null) {
+			recipes = pinned;
+		}
 		if (recipes.isEmpty() || !path.add(item)) {
 			return;
 		}
@@ -135,11 +153,10 @@ public final class CraftTree<K> {
 
 		for (int r = 0; r < routes.size(); r++) {
 			Route<K> route = routes.get(r);
-			boolean listed = r < MAX_ROUTES;
+			// Only the picked item's own route is listed, as its direct materials. Other routes and the
+			// materials of missing materials are still selected in the world, just not shown as rows.
+			boolean listed = depth == LISTED_DEPTH && r == 0;
 			boolean primary = r == 0 && step != null && route.recipe().id().equals(step.recipe().id());
-			if (listed && r > 0) {
-				nodes.add(new Node<>(Kind.ALTERNATIVE, null, 0, depth, State.OK, false, route.recipe().station(), List.of()));
-			}
 			List<Ingredient<K>> slots = route.recipe().ingredients();
 			for (int i = 0; i < slots.size(); i++) {
 				Ingredient<K> slot = slots.get(i);
@@ -163,10 +180,8 @@ public final class CraftTree<K> {
 					List<K> also = new ArrayList<>(options);
 					also.remove(shown);
 					nodes.add(new Node<>(Kind.MATERIAL, shown, childNeed, depth, stateOf(shown, childNeed), false, null, List.copyOf(also)));
-					expand(shown, childNeed, depth + 1, path);
-				} else {
-					selectExpand(shown, childNeed, depth + 1, path);
 				}
+				selectExpand(shown, childNeed, depth + 1, path);
 				// Other accepted items that are short are not rows, but their own materials are still selected.
 				for (K option : options) {
 					if (!option.equals(shown)) {
@@ -176,6 +191,21 @@ public final class CraftTree<K> {
 			}
 		}
 		path.remove(item);
+	}
+
+	/** The recipes the player pinned for a picked item, or null when it is not pinned (or the pins no longer exist). */
+	private List<PlanRecipe<K>> goalsPinned(K item, List<PlanRecipe<K>> recipes) {
+		Set<String> pinned = pinnedRecipes.apply(item);
+		if (pinned == null || pinned.isEmpty()) {
+			return null;
+		}
+		List<PlanRecipe<K>> only = new ArrayList<>();
+		for (PlanRecipe<K> recipe : recipes) {
+			if (pinned.contains(recipe.id())) {
+				only.add(recipe);
+			}
+		}
+		return only.isEmpty() ? null : only;
 	}
 
 	/** Selection only: selects the materials of every recipe of a short item (no tree rows). */

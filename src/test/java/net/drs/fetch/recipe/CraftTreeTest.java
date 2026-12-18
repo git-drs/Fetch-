@@ -52,27 +52,31 @@ class CraftTreeTest {
 	}
 
 	@Test
-	void everyWayToMakeAMissingItemIsSelected() {
+	void everyWayToMakeAMissingItemIsSelectedButNotListed() {
 		Map<String, Integer> goals = new LinkedHashMap<>();
 		goals.put("cake", 1);
 		Result<String> result = build(goals, Map.of("egg", 1, "honey_bottle", 1));
 
-		// The planner uses the honey bottle the player owns, but sugar cane is selected and listed too.
+		// Both ways to make sugar are selected, so containers holding either are highlighted...
 		assertTrue(result.selection().containsKey("honey_bottle"));
 		assertTrue(result.selection().containsKey("sugar_cane"));
-		assertTrue(result.nodes().stream().anyMatch(n -> n.kind() == Kind.ALTERNATIVE));
+		// ...but the tree lists no "or" routes and no recipe of the missing sugar.
+		assertTrue(result.nodes().stream().noneMatch(n -> n.kind() == Kind.ALTERNATIVE));
+		assertEquals(List.of("sugar", "egg"), materials(result));
 	}
 
 	@Test
-	void routeMadeOfOwnedMaterialsComesFirst() {
+	void onlyTheDirectMaterialsOfThePickedItemAreListed() {
 		Map<String, Integer> goals = new LinkedHashMap<>();
 		goals.put("cake", 1);
+		Result<String> result = build(goals, Map.of());
 
-		List<String> withCane = materials(build(goals, Map.of("egg", 1, "sugar_cane", 2)));
-		assertEquals("sugar_cane", withCane.get(withCane.indexOf("sugar") + 1));
-
-		List<String> withHoney = materials(build(goals, Map.of("egg", 1, "honey_bottle", 1)));
-		assertEquals("honey_bottle", withHoney.get(withHoney.indexOf("sugar") + 1));
+		assertEquals(List.of("sugar", "egg"), materials(result));
+		assertTrue(result.nodes().stream().allMatch(n -> n.depth() <= 1));
+		// Sugar is short but craftable, so it is marked as crafted rather than expanded.
+		assertEquals(CraftTree.State.CRAFTED, result.nodes().stream().filter(n -> "sugar".equals(n.item())).findFirst().orElseThrow().state());
+		// Its raw materials are still selected in the world.
+		assertTrue(result.selection().containsKey("sugar_cane"));
 	}
 
 	@Test
@@ -96,5 +100,43 @@ class CraftTreeTest {
 		Result<String> result = build(goals, Map.of("egg", 1, "sugar", 5));
 		assertTrue(result.nodes().stream().noneMatch(n -> n.kind() == Kind.ALTERNATIVE));
 		assertTrue(!result.selection().containsKey("sugar_cane"));
+	}
+
+	@Test
+	void pinnedRecipeOnlySelectsItsOwnMaterials() {
+		Map<String, Integer> goals = new LinkedHashMap<>();
+		goals.put("sugar", 3);
+		CraftPlanner<String> planner = planner();
+		Plan<String> plan = planner.plan(goals, s -> 0, s -> null, k -> java.util.Set.of("sugar_cane"));
+		Result<String> result = CraftTree.build(planner, plan, goals, s -> 0, k -> java.util.Set.of("sugar_cane"));
+
+		assertTrue(result.selection().containsKey("sugar_cane"));
+		assertTrue(!result.selection().containsKey("honey_bottle"));
+		assertEquals(List.of("sugar_cane"), materials(result));
+	}
+
+	@Test
+	void severalPinnedRecipesSelectEachOnesMaterials() {
+		Map<String, Integer> goals = new LinkedHashMap<>();
+		goals.put("sugar", 3);
+		CraftPlanner<String> planner = planner();
+		java.util.Set<String> both = java.util.Set.of("sugar_cane", "sugar_honey");
+		Plan<String> plan = planner.plan(goals, s -> 0, s -> null, k -> both);
+		Result<String> result = CraftTree.build(planner, plan, goals, s -> 0, k -> both);
+
+		assertTrue(result.selection().containsKey("sugar_cane"));
+		assertTrue(result.selection().containsKey("honey_bottle"));
+	}
+
+	@Test
+	void unknownPinnedRecipeFallsBackToEveryRecipe() {
+		Map<String, Integer> goals = new LinkedHashMap<>();
+		goals.put("sugar", 1);
+		CraftPlanner<String> planner = planner();
+		Plan<String> plan = planner.plan(goals, s -> 0, s -> null, k -> java.util.Set.of("gone"));
+		Result<String> result = CraftTree.build(planner, plan, goals, s -> 0, k -> java.util.Set.of("gone"));
+
+		assertTrue(result.selection().containsKey("sugar_cane"));
+		assertTrue(result.selection().containsKey("honey_bottle"));
 	}
 }

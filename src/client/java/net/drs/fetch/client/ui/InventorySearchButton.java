@@ -274,6 +274,9 @@ public final class InventorySearchButton {
 			int mouseY = graphics.mouseY();
 			boolean hoverToggle = FetchInventoryWidgets.isInside(mouseX, mouseY, bx, by, 20, 18);
 
+			if (!panelOpen || !recipeMode) {
+				planPanel.cancelPicker();
+			}
 			if (!panelOpen) {
 				for (CategoryTabButton btn : catButtons) {
 					btn.setTabVisible(false);
@@ -345,6 +348,7 @@ public final class InventorySearchButton {
 			}
 
 			List<Component> tooltip = null;
+			RecipeTooltipRenderer.Tip recipeTip = null;
 
 			if (activeTab == PanelTab.SEARCH) {
 				searchBox.extractRenderState(graphics);
@@ -377,7 +381,14 @@ public final class InventorySearchButton {
 							tooltip = new ArrayList<>(tooltip);
 							int n = ClientRecipeStore.recipesFor(entry.id()).size();
 							tooltip.add(Component.literal(n + (n == 1 ? " recipe" : " recipes")).withStyle(st -> st.withColor(0x55FFFF)));
-							tooltip.add(Component.literal("Click: select it and everything needed to craft it").withStyle(st -> st.withColor(0xAAAAAA)));
+							if (FetchClient.RECIPE_PLAN.isGoal(entry.id())) {
+								tooltip.add(Component.literal("Click: unselect it").withStyle(st -> st.withColor(0xAAAAAA)));
+							} else {
+								tooltip.add(Component.literal(n > 1 ? "Click: choose which recipe(s) to use" : "Click: select it and everything needed to craft it").withStyle(st -> st.withColor(0xAAAAAA)));
+							}
+							if (n > 1) {
+								tooltip.add(Component.literal("Shift+click: change recipe").withStyle(st -> st.withColor(0xAAAAAA)));
+							}
 						}
 					}
 				}
@@ -387,6 +398,7 @@ public final class InventorySearchButton {
 				FetchInventoryWidgets.drawScrollbar(graphics, scrollX, gridY, SCROLLBAR_W, gridH, state.searchScrollRow, maxScroll);
 			} else if (recipeMode) {
 				tooltip = planPanel.render(graphics, px, py, panelH, mouseX, mouseY, false);
+				recipeTip = planPanel.recipeTip();
 			} else {
 				List<Map.Entry<Identifier, Integer>> selectedList = new ArrayList<>(searchState.directSelectedItems().entrySet());
 				graphics.text(font, "Selected (" + selectedList.size() + ")", px + PAD, py + 7, FetchInventoryWidgets.TEXT_DARK, false);
@@ -435,6 +447,12 @@ public final class InventorySearchButton {
 				FetchInventoryWidgets.drawScrollbar(graphics, scrollX, gridY, SCROLLBAR_W, gridH, state.selectedScrollRow, maxScroll);
 			}
 
+			if (recipeMode && planPanel.pickerOpen()) {
+				// The picker is modal: it replaces whatever tooltip the grid underneath would show.
+				tooltip = planPanel.renderPicker(graphics, px, py, panelH, mouseX, mouseY);
+				recipeTip = planPanel.recipeTip();
+			}
+
 			List<Component> nextTooltip = null;
 			if (tooltip != null) {
 				nextTooltip = tooltip;
@@ -460,9 +478,16 @@ public final class InventorySearchButton {
 				}
 			}
 			tooltipEmitter.setPendingTooltip(nextTooltip);
+			// Drawn here, after the panel and tabs, so it sits on top of them (the emitter widget renders earlier).
+			if (nextTooltip == null && recipeTip != null) {
+				RecipeTooltipRenderer.render(font, graphics, mouseX, mouseY, recipeTip);
+			}
 		});
 
 		ScreenKeyboardEvents.allowKeyPress(screen).register((s, event) -> {
+			if (recipeMode && event.key() == InputConstants.KEY_ESCAPE && planPanel.cancelPicker()) {
+				return false;
+			}
 			if (panelOpen && activeTab == PanelTab.SEARCH && searchBox.isFocused() && event.key() != InputConstants.KEY_ESCAPE) {
 				searchBox.keyPressed(event);
 				return false;
@@ -790,8 +815,14 @@ public final class InventorySearchButton {
 			int gridH = panelRows * SLOT_SIZE;
 			int scrollX = gridX + GRID_W + 4;
 
+			if (recipeMode && planPanel.pickerOpen()) {
+				planPanel.pickerClicked(mx, my, 0);
+				searchBox.setFocused(false);
+				return;
+			}
+
 			if (recipeMode && activeTab == PanelTab.SELECTED) {
-				planPanel.mouseClicked(mx, my, Minecraft.getInstance().hasShiftDown());
+				planPanel.mouseClicked(mx, my, 0, Minecraft.getInstance().hasShiftDown(), Minecraft.getInstance().hasControlDown());
 				searchBox.setFocused(false);
 				return;
 			}
@@ -825,7 +856,13 @@ public final class InventorySearchButton {
 					if (idx >= 0 && idx < state.filtered.size()) {
 						Identifier clicked = state.filtered.get(idx).id();
 						if (recipeMode) {
-							FetchClient.RECIPE_PLAN.toggleGoal(clicked, state.currentStation(), index, searchState);
+							boolean shiftHeld = Minecraft.getInstance().hasShiftDown();
+							if ((shiftHeld || !FetchClient.RECIPE_PLAN.isGoal(clicked)) && ClientRecipeStore.recipesFor(clicked).size() > 1) {
+								// Several recipes: ask which one(s) to use; Done saves the choice and selects the materials.
+								planPanel.openPicker(clicked);
+							} else {
+								FetchClient.RECIPE_PLAN.toggleGoal(clicked, state.currentStation(), index, searchState);
+							}
 						} else {
 							searchState.toggleItem(clicked);
 						}
@@ -865,6 +902,9 @@ public final class InventorySearchButton {
 			}
 			if (recipeMode && activeTab == PanelTab.SELECTED) {
 				return planPanel.mouseScrolled(mouseX, mouseY, delta, Minecraft.getInstance().hasShiftDown());
+			}
+			if (recipeMode && planPanel.pickerOpen()) {
+				return planPanel.pickerScrolled(mouseX, mouseY, delta);
 			}
 			if (activeTab == PanelTab.SEARCH) {
 				int totalRows = (state.filtered.size() + COLS - 1) / COLS;

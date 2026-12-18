@@ -55,4 +55,23 @@ class CraftPlannerTest {
 		assertEquals("pick", only.recipe().id());
 		assertTrue(plan.complete());
 	}
+
+	@Test
+	void pinnedGoalUsesOnlyThePinnedRecipe() {
+		Map<String, Integer> stock = new HashMap<>(Map.of("iron_block", 1, "raw_iron", 9));
+		// Without a pin the planner would use whatever suits the stock; the pin forces the block unpacking recipe.
+		Plan<String> plan = planner().plan(Map.of("iron_ingot", 9), k -> stock.getOrDefault(k, 0), null,
+				k -> "iron_ingot".equals(k) ? java.util.Set.of("ingot_from_block") : java.util.Set.of());
+		List<String> ids = plan.steps().stream().map(s -> s.recipe().id()).toList();
+		assertEquals(List.of("ingot_from_block"), ids);
+	}
+
+	@Test
+	void pinnedRecipeIsIgnoredWhenItDoesNotExist() {
+		Map<String, Integer> stock = new HashMap<>(Map.of("raw_iron", 2));
+		Plan<String> plan = planner().plan(Map.of("iron_ingot", 2), k -> stock.getOrDefault(k, 0), null,
+				k -> java.util.Set.of("missing"));
+		List<String> ids = plan.steps().stream().map(s -> s.recipe().id()).toList();
+		assertEquals(List.of("smelt_ingot"), ids);
+	}
 }

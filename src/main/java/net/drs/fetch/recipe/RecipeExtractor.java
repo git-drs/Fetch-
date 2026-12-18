@@ -61,8 +61,21 @@ public final class RecipeExtractor {
 
 	private static FetchRecipe flatten(Identifier recipeId, int index, Identifier typeId, RecipeDisplay display, ContextMap ctx)
 			throws ReflectiveOperationException {
-		ItemStack result = firstStack(display.result().resolveForStacks(ctx));
+		List<ItemStack> results = display.result().resolveForStacks(ctx);
+		ItemStack result = firstStack(results);
 		if (result.isEmpty()) {
+			return null;
+		}
+		// A recipe whose result is "that item, modified" rather than one definite item (armor trims, dyeing armor,
+		// ...) resolves to many different items. It does not craft any of them, so listing it as a recipe for the
+		// first one (for example copper leggings) would select a trim template, any armor and a trim material.
+		Set<Item> distinctResults = new LinkedHashSet<>();
+		for (ItemStack stack : results) {
+			if (!stack.isEmpty() && stack.getItem() != Items.AIR) {
+				distinctResults.add(stack.getItem());
+			}
+		}
+		if (distinctResults.size() > 1) {
 			return null;
 		}
 		ItemStack stationStack = firstStack(display.craftingStation().resolveForStacks(ctx));
@@ -97,11 +110,11 @@ public final class RecipeExtractor {
 						height = number;
 					}
 				} else if (value instanceof SlotDisplay single) {
-					slots.add(toSlot(single, ctx, name.contains("fuel")));
+					slots.add(toSlot(single, ctx, isFuel(name, single)));
 				} else if (value instanceof List<?> list) {
 					for (Object element : list) {
 						if (element instanceof SlotDisplay slotDisplay) {
-							slots.add(toSlot(slotDisplay, ctx, false));
+							slots.add(toSlot(slotDisplay, ctx, isFuel(name, slotDisplay)));
 						}
 					}
 				}
@@ -120,6 +133,14 @@ public final class RecipeExtractor {
 				height,
 				List.copyOf(slots)
 		);
+	}
+
+	/**
+	 * Fuel is shown but never counted or selected. A slot is fuel when its component is named like fuel, or when the
+	 * slot display itself is the "any fuel" display, so mods that name the component differently are covered too.
+	 */
+	private static boolean isFuel(String componentName, SlotDisplay display) {
+		return componentName.contains("fuel") || display.getClass().getSimpleName().toLowerCase(Locale.ROOT).contains("fuel");
 	}
 
 	private static RecipeSlot toSlot(SlotDisplay display, ContextMap ctx, boolean optional) {

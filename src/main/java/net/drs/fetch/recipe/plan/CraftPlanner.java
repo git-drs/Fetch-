@@ -131,7 +131,18 @@ public final class CraftPlanner<K> {
 	 * @param preferredStation optional station to prefer for the top level goals (the tab the player clicked in)
 	 */
 	public Plan<K> plan(Map<K, Integer> goals, ToIntFunction<K> stock, Function<K, Object> preferredStation) {
-		Run run = new Run(stock, preferredStation);
+		return plan(goals, stock, preferredStation, k -> Set.of());
+	}
+
+	/**
+	 * Same as {@link #plan(Map, ToIntFunction, Function)} but a goal can be pinned to specific recipes.
+	 *
+	 * @param pinnedRecipes recipe ids the player picked for a goal; an empty set means "choose automatically".
+	 *                      Pinned ids that no longer exist are ignored.
+	 */
+	public Plan<K> plan(Map<K, Integer> goals, ToIntFunction<K> stock, Function<K, Object> preferredStation,
+						Function<K, Set<String>> pinnedRecipes) {
+		Run run = new Run(stock, preferredStation, pinnedRecipes);
 		for (Map.Entry<K, Integer> goal : goals.entrySet()) {
 			if (goal.getValue() > 0) {
 				run.require(goal.getKey(), goal.getValue(), new LinkedHashSet<>(), 0, true);
@@ -143,6 +154,7 @@ public final class CraftPlanner<K> {
 	private final class Run {
 		private final ToIntFunction<K> stock;
 		private final Function<K, Object> preferredStation;
+		private final Function<K, Set<String>> pinnedRecipes;
 		private final Map<K, Integer> reserved = new HashMap<>();
 		private final Map<K, Integer> surplus = new HashMap<>();
 		private final Map<K, Integer> totalNeed = new LinkedHashMap<>();
@@ -153,9 +165,10 @@ public final class CraftPlanner<K> {
 		private final Map<String, Set<String>> dependsOn = new HashMap<>();
 		private final Map<K, Set<String>> producedBy = new HashMap<>();
 
-		Run(ToIntFunction<K> stock, Function<K, Object> preferredStation) {
+		Run(ToIntFunction<K> stock, Function<K, Object> preferredStation, Function<K, Set<String>> pinnedRecipes) {
 			this.stock = stock;
 			this.preferredStation = preferredStation;
+			this.pinnedRecipes = pinnedRecipes != null ? pinnedRecipes : k -> Set.of();
 		}
 
 		private int free(K item) {
@@ -272,6 +285,21 @@ public final class CraftPlanner<K> {
 				for (PlanRecipe<K> recipe : all) {
 					if (!usesAny(recipe, path)) {
 						candidates.add(recipe);
+					}
+				}
+			}
+			if (topLevel) {
+				// A goal pinned to specific recipes only uses those (when they still exist).
+				Set<String> pinned = pinnedRecipes.apply(item);
+				if (pinned != null && !pinned.isEmpty()) {
+					List<PlanRecipe<K>> only = new ArrayList<>();
+					for (PlanRecipe<K> recipe : candidates) {
+						if (pinned.contains(recipe.id())) {
+							only.add(recipe);
+						}
+					}
+					if (!only.isEmpty()) {
+						candidates = only;
 					}
 				}
 			}
