@@ -139,4 +139,16 @@ class CraftTreeTest {
 		assertTrue(result.selection().containsKey("sugar_cane"));
 		assertTrue(result.selection().containsKey("honey_bottle"));
 	}
+
+	@Test
+	void pinnedItemSelectsOnlyItsDirectIngredientsNotWhatMissingOnesNeed() {
+		Map<String, Integer> goals = new LinkedHashMap<>();
+		goals.put("cake", 1);
+		CraftPlanner<String> planner = planner();
+		java.util.Set<String> pin = java.util.Set.of("cake");
+		Plan<String> plan = planner.plan(Map.of(), s -> 0, s -> null);
+		Result<String> result = CraftTree.build(planner, plan, goals, s -> 0, k -> pin);
+
+		assertEquals(java.util.Set.of("cake", "sugar", "egg"), result.selection().keySet());
+	}
 }

@@ -102,7 +102,12 @@ public final class CraftTree<K> {
 		for (Map.Entry<K, Integer> goal : goals.entrySet()) {
 			select(goal.getKey(), goal.getValue());
 			nodes.add(new Node<>(Kind.GOAL, goal.getKey(), goal.getValue(), 0, stateOf(goal.getKey(), goal.getValue()), false, null, List.of()));
-			expand(goal.getKey(), goal.getValue(), 1, new LinkedHashSet<>());
+			List<PlanRecipe<K>> pinned = goalsPinned(goal.getKey(), planner.recipesFor(goal.getKey()));
+			if (pinned != null) {
+				expandPinned(goal.getKey(), goal.getValue(), pinned);
+			} else {
+				expand(goal.getKey(), goal.getValue(), 1, new LinkedHashSet<>());
+			}
 		}
 		return new Result<>(markLast(nodes), Map.copyOf(selection));
 	}
@@ -191,6 +196,37 @@ public final class CraftTree<K> {
 			}
 		}
 		path.remove(item);
+	}
+
+	/**
+	 * A pinned item selects only the direct ingredients of the recipes the player picked: nothing is expanded into
+	 * the materials of missing ingredients (no logs for planks, no blocks for ingots).
+	 */
+	private void expandPinned(K item, int need, List<PlanRecipe<K>> recipes) {
+		if (stock.applyAsInt(item) >= need) {
+			return;
+		}
+		for (int r = 0; r < recipes.size(); r++) {
+			PlanRecipe<K> recipe = recipes.get(r);
+			int perCraft = Math.max(1, recipe.resultCount());
+			int crafts = (need + perCraft - 1) / perCraft;
+			for (Ingredient<K> slot : recipe.ingredients()) {
+				int childNeed = crafts * slot.count();
+				List<K> options = orderedOptions(slot, childNeed, Set.of(item));
+				if (options.isEmpty()) {
+					continue;
+				}
+				for (K option : options) {
+					select(option, childNeed);
+				}
+				if (r == 0) {
+					K shown = options.get(0);
+					List<K> also = new ArrayList<>(options);
+					also.remove(shown);
+					nodes.add(new Node<>(Kind.MATERIAL, shown, childNeed, 1, stateOf(shown, childNeed), false, null, List.copyOf(also)));
+				}
+			}
+		}
 	}
 
 	/** The recipes the player pinned for a picked item, or null when it is not pinned (or the pins no longer exist). */

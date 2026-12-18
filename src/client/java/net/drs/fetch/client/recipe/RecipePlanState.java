@@ -143,8 +143,16 @@ public final class RecipePlanState {
 			return;
 		}
 		Map<Identifier, Integer> inventory = inventoryCounts();
+		// Pinned items only select their picked recipe's direct ingredients (CraftTree), so the recursive plan,
+		// which also selects what is needed to craft missing ingredients, covers the unpinned items only.
+		Map<Identifier, Integer> planGoals = new LinkedHashMap<>();
+		for (Map.Entry<Identifier, Integer> goal : goals.entrySet()) {
+			if (!goalRecipes.containsKey(goal.getKey())) {
+				planGoals.put(goal.getKey(), goal.getValue());
+			}
+		}
 		plan = planner.plan(
-				goals,
+				planGoals,
 				item -> stock(index, inventory, item),
 				goalStation::get,
 				this::pinnedRecipes
