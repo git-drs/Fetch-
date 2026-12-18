@@ -13,5 +13,6 @@ public final class FetchNetwork {
 		PayloadTypeRegistry.serverboundPlay().register(FetchHandshakePayload.TYPE, FetchHandshakePayload.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(FetchHandshakePayload.TYPE, FetchHandshakePayload.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(FetchContainerUpdatePayload.TYPE, FetchContainerUpdatePayload.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(FetchRecipeSyncPayload.TYPE, FetchRecipeSyncPayload.CODEC);
 	}
 }

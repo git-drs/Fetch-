@@ -17,6 +17,7 @@ public class Fetch implements ModInitializer {
 	public void onInitialize() {
 		FetchNetwork.registerPayloads();
 		SERVER_SYNC.register();
+		net.drs.fetch.server.FetchRecipeSync.register();
 		LOGGER.info("Fetch initialized!");
 	}
 

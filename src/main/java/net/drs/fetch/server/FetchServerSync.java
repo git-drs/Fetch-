@@ -61,6 +61,7 @@ public final class FetchServerSync {
 						FetchHandshakePayload.PROTOCOL_VERSION,
 						config.mode.name()
 				));
+				FetchRecipeSync.sendTo(context.server(), player);
 			});
 		});
 

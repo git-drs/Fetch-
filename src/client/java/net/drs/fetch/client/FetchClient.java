@@ -1,5 +1,7 @@
 package net.drs.fetch.client;
 
+import net.drs.fetch.client.recipe.ClientRecipeStore;
+import net.drs.fetch.client.recipe.RecipePlanState;
 import net.drs.fetch.client.render.ContainerHighlightHandler;
 import net.drs.fetch.client.render.FetchHudOverlay;
 import net.drs.fetch.client.render.MarkerRenderer;
@@ -7,7 +9,6 @@ import net.drs.fetch.client.source.ContainerCleanupTracker;
 import net.drs.fetch.client.source.ObservedContainerTracker;
 import net.drs.fetch.client.storage.ProfileStorage;
 import net.drs.fetch.client.ui.FetchConfigScreen;
-import net.drs.fetch.client.ui.FetchSearchScreen;
 import net.drs.fetch.client.ui.InventorySearchButton;
 import net.drs.fetch.data.ContainerIndex;
 import net.drs.fetch.data.ContainerKey;
@@ -16,6 +17,7 @@ import net.drs.fetch.data.ContainerSourceType;
 import net.drs.fetch.data.ItemKey;
 import net.drs.fetch.network.FetchContainerUpdatePayload;
 import net.drs.fetch.network.FetchHandshakePayload;
+import net.drs.fetch.network.FetchRecipeSyncPayload;
 import net.drs.fetch.query.SearchState;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -36,6 +38,7 @@ import java.util.Map;
 public class FetchClient implements ClientModInitializer {
 	public static final ContainerIndex CONTAINER_INDEX = new ContainerIndex();
 	public static final SearchState SEARCH_STATE = new SearchState();
+	public static final RecipePlanState RECIPE_PLAN = new RecipePlanState();
 
 	private ProfileStorage profileStorage;
 	private static FetchClientConfig clientConfig;
@@ -107,18 +110,18 @@ public class FetchClient implements ClientModInitializer {
 			});
 		});
 
+		ClientPlayNetworking.registerGlobalReceiver(FetchRecipeSyncPayload.TYPE, (payload, context) ->
+				context.client().execute(() -> ClientRecipeStore.accept(payload)));
+
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			ClientRecipeStore.clear();
+			RECIPE_PLAN.clear(CONTAINER_INDEX, SEARCH_STATE);
 			profileStorage.saveActiveProfileAsync(CONTAINER_INDEX);
 			profileStorage.clearActiveProfile();
 			CONTAINER_INDEX.clear();
 		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			while (FetchKeyMappings.OPEN_SEARCH.consumeClick()) {
-				if (client.player != null) {
-					client.setScreenAndShow(new FetchSearchScreen(CONTAINER_INDEX, SEARCH_STATE, clientConfig));
-				}
-			}
 			while (FetchKeyMappings.OPEN_CONFIG.consumeClick()) {
 				if (client.player != null) {
 					client.setScreenAndShow(new FetchConfigScreen(clientConfig, SEARCH_STATE));
